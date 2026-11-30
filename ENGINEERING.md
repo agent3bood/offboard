@@ -1,8 +1,8 @@
 # How Offboard revokes an operator across chains
 
-*Proposed testnet design for [Offboard](README.md).*
+*Engineering notes for the [Offboard contract demo](README.md). The local tests exercise the contracts through a real Safe and simulate cross-chain delivery.*
 
-A Safe removes an operator on Ethereum Sepolia. Base Sepolia applies the removal, but the callback on Unichain Sepolia fails. **At that moment, the old key can still raise the Unichain vault’s deposit cap.** Offboard tracks the two outcomes separately. Recovery should take one retry on Unichain and zero transactions on Base.
+A Safe removes an operator on Ethereum Sepolia. Base Sepolia applies the removal, but the callback on Unichain Sepolia fails. **At that moment, the old key can still raise the Unichain vault’s deposit cap.** Each adapter records its own outcome. Recovery takes one retry on Unichain and zero additional transactions on Base.
 
 ## One decision, two independent transactions
 
@@ -36,22 +36,23 @@ The vault marks that wallet retired for `CAP_OPERATOR` and removes its role in t
 
 **Key rotation uses a fresh address.** A delayed removal for the old key can only affect that key. The testnet vaults treat retirement as permanent for that address and role. If a source-chain reorganization later drops the original event, the Safe must review the removal and can grant a replacement key locally. Supporting same-address rehiring would require versioned grants.
 
-## What the owner sees when delivery fails
+## How to read the outcome on each destination
 
-The UI reads chain data over RPC. Once the owner has signed the source transaction, execution depends on Reactive and the funded destination contracts. The application needs no hosted worker, database or signing key.
+Once the Safe executes the source transaction, delivery depends on Reactive and the funded destination contracts. The application needs no hosted worker, database or signing key. The deployment guide shows how to read the following evidence through RPC and Reactscan.
 
-| Evidence on one destination | What the UI shows | Recovery |
+| Evidence for one destination | Status | Recovery |
 |---|---|---|
 | Lasna requested a callback and no destination result is available | **Pending** | Trace the request. A missing result alone does not establish failure. |
+| The router emitted `RequestFailed` on Lasna | **Request failed** | Inspect the recorded reason, resolve it and retry that destination. The router still tries the other route. |
 | The proxy reports debt or the destination call reverts | **Blocked** | Clear the debt or resolve the call failure. The configured Lasna recovery admin can reissue the stored removal ID to that destination only. The retry uses the original wallet, vault and role. |
 | The adapter emitted the matching `RemovalApplied` event and `hasRole(CAP_OPERATOR, wallet)` is false at that block | **Applied** | Link the receipt and block. An already-applied destination can absorb a late duplicate. |
 
-Reactive exposes destination hashes and errors through `getCallbacks` on the Lasna transaction. A proxy transaction can be included even when the vault call fails. If the router missed the source event entirely, there is no stored removal to retry. The team can use its existing destination admin authority to retire the wallet directly and record that separate receipt. [Tracing callback outcomes](https://dev.reactive.network/reactscan#callback-lifecycle) · [Diagnosing missed callbacks](https://dev.reactive.network/debugging#callback-not-arriving)
+Reactive exposes destination hashes and errors through `getCallbacks` on the Lasna transaction. A proxy transaction can be included even when the vault call fails. If the router missed the source event entirely, there is no stored removal to retry. The same situation arises if the operator already renounced the source role. A later Safe revocation of an absent member emits no event. In either case the team can use its existing destination admin authority to retire the wallet directly and record that separate receipt. [Tracing callback outcomes](https://dev.reactive.network/reactscan#callback-lifecycle) · [OpenZeppelin role revocation](https://docs.openzeppelin.com/contracts/5.x/api/access#AccessControl-revokeRole-bytes32-address-)
 
 ## Acceptance test
 
 1. Have the same operator set a deposit cap of 100 on all three vaults. Save the three successful receipts.
-2. Remove the operator through the source Safe with the Offboard UI closed. Capture the source log, Lasna reaction and each destination callback.
+2. Remove the operator through the source Safe. Capture the source log, Lasna reaction and each destination callback.
 3. From the same wallet, submit `setDepositCap(200)` to all three. Base and Unichain must reject it for the missing role and keep the cap at 100. The exempt vault must accept it and report 200.
 4. With a fresh operator, repeat while one adapter has outstanding fee debt. Verify the other vault enforces removal, clear the debt, retry only the blocked destination, and verify that vault now rejects the operator.
 5. In contract tests, grant a replacement key and redeliver the old key’s removal twice. The replacement must still be able to change the cap. Also verify that a direct call to the adapter, a callback from a different router, and a revocation from a different source registry each leave the role intact.

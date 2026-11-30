@@ -36,7 +36,7 @@ abstract contract SafeFixture is Test {
         assertTrue(success, "Safe transaction failed");
     }
 
-    function signature(uint256 key, bytes32 digest) private view returns (bytes memory) {
+    function signature(uint256 key, bytes32 digest) private pure returns (bytes memory) {
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
         return abi.encodePacked(r, s, v);
     }

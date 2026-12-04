@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 sys.dont_write_bytecode = True
 from run_demo import ROOT, VAULTS, persist, require
@@ -46,6 +47,7 @@ class Setup:
         self.deployer = deployer
         self.coowner = coowner
         self.keys = keys
+        self.confirmed_blocks = {}
 
     def step(self, name, net, script, signature, *args):
         """One Forge invocation per directory. Recover its original tx after an interrupted run."""
@@ -56,16 +58,36 @@ class Setup:
         if done.exists():
             record = json.loads(done.read_text())
             if record["hash"]:
-                require(int(chain.receipt(record["hash"])["status"], 16) == 1, f"{name}: receipt changed")
+                receipt = chain.receipt(record["hash"])
+                require(int(receipt["status"], 16) == 1, f"{name}: receipt changed")
+                self.confirmed_blocks[net] = max(self.confirmed_blocks.get(net, 0), int(receipt["blockNumber"], 16))
             return record
         caller = f"script/{script}.s.sol:{script}"
         env = dict(os.environ, DEPLOYER=self.deployer, DEMO_COOWNER=self.coowner, RUST_LOG="off",
                    FOUNDRY_BROADCAST=str(prefix))
         result = None
+        if artifact.exists():
+            prior = json.loads(artifact.read_text())
+            require(prior["chain"] == chain.chain_id and len(prior["transactions"]) == 1, f"{name}: wrong broadcast")
+            prior_hash = prior["transactions"][0].get("hash")
+            if prior_hash and int(chain.receipt(prior_hash)["status"], 16) == 0:
+                artifact.rename(artifact.with_name(f"reverted-{prior_hash}.json"))
+                print(f"{chain.name}  retrying {name} after confirmed revert {prior_hash}", flush=True)
         if not artifact.exists():
             print(f"{chain.name}  {name}", flush=True)
             cmd = ["forge", "script", caller, "--sig", signature, *map(str, args), "--rpc-url", chain.url,
                    "--sender", self.deployer, "--json", "--slow", "--broadcast", *self.keys[0]]
+            if net in ("base", "unichain") and net in self.confirmed_blocks:
+                # Public rollup RPC replicas can disagree at the tip. Fork an indexed height
+                # that also contains the preceding deployment or Safe nonce change.
+                floor = self.confirmed_blocks[net]
+                height = int(chain.rpc("eth_blockNumber"), 16)
+                if height - 5 < floor:
+                    time.sleep(5)
+                cmd.extend(["--fork-block-number", str(max(0, floor, height - 5))])
+            if net == "pilot":
+                # Forge uses the live RPC gas estimate when broadcasting with this flag.
+                cmd.append("--skip-simulation")
             if script == "DemoSafe":
                 cmd.extend(self.keys[1])
             result = command(cmd, env)
@@ -76,6 +98,7 @@ class Setup:
             require(tx_hash, f"{name}: unsigned Forge plan. Inspect {artifact} before resuming.")
             receipt = chain.receipt(tx_hash)
             require(int(receipt["status"], 16) == 1, f"{name}: reverted transaction {tx_hash}")
+            self.confirmed_blocks[net] = max(self.confirmed_blocks.get(net, 0), int(receipt["blockNumber"], 16))
             values = report.get("returns", {}).values()
             value = next((item["value"] for item in values), None)
             record = {"hash": tx_hash, "value": value}

@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-from verify_demo import NETWORKS, callback_records, calldata, check_source, keccak, verify, word
+from verify_demo import CALLBACK_PROXIES, NETWORKS, calldata, check_source, keccak, verify, word
 from verify_demo import cap_attempt as verify_cap_attempt
 
 
@@ -23,10 +23,6 @@ VAULTS = ("base", "unichain", "pilot")
 ADDRESS = re.compile(r"0x[0-9a-fA-F]{40}")
 HASH = re.compile(r"0x[0-9a-fA-F]{64}")
 ZERO = "0x" + "00" * 20
-CALLBACK_PROXIES = {
-    "base": "0x476F44b11F5C942c58f4c8E3d0300E5710743585",
-    "unichain": "0x775c9B990ADe401060B78D0e98684eEf8d2466C1",
-}
 
 
 def require(condition, message):
@@ -145,16 +141,24 @@ def cap_attempt(key, amount, m, path, signed_path, options, timeout):
     chain = NETWORKS[key]
     route = m["vaults"][key]
     field = "beforeTx" if amount == 100 else "afterTx"
+    expected = amount == 100 or key == "pilot"
     vault = route["vault"]
     tx_hash = route.get(field)
     pending = json.loads(signed_path.read_text()) if signed_path.exists() else None
     applies = pending and pending["key"] == key and pending["field"] == field
     if not tx_hash and not applies:
         require(not pending, "Another transaction is pending in the runner journal")
+        gas_limit = 150_000
+        if expected:
+            tx = {"from": m["operator"], "to": vault, "data": calldata("setDepositCap(uint256)", amount),
+                  "value": "0x0"}
+            estimate = int(chain.rpc("eth_estimateGas", tx), 16)
+            gas_limit = max(gas_limit, (estimate * 130 + 99) // 100)
+        # Expected role rejections must be submitted with an explicit limit; estimation would revert.
         env = dict(os.environ, ETH_RPC_URL=chain.url)
         raw = cast("mktx", vault, "setDepositCap(uint256)", str(amount),
                    "--chain", str(chain.chain_id), "--from", m["operator"], "--value", "0",
-                   "--gas-limit", "150000", *options, env=env)
+                   "--gas-limit", str(gas_limit), *options, env=env)
         require(re.fullmatch(r"0x(?:[0-9a-fA-F]{2})+", raw), "cast returned invalid signed transaction")
         pending = {"key": key, "field": field, "hash": keccak(raw), "raw": raw}
         persist(signed_path, pending)
@@ -173,7 +177,6 @@ def cap_attempt(key, amount, m, path, signed_path, options, timeout):
             else:
                 require(observed.lower() == tx_hash.lower(), "RPC returned a different transaction hash")
     wait_receipt(chain, tx_hash, deadline_after(timeout))
-    expected = amount == 100 or key == "pilot"
     verify_cap_attempt(chain, tx_hash, vault.lower(), m["operator"].lower(), amount, expected)
     if applies:
         signed_path.unlink()
@@ -197,7 +200,8 @@ def capture_callbacks(m, path, removal_id, timeout):
             chain = NETWORKS[key]
             tip = int(chain.rpc("eth_blockNumber"), 16)
             while cursors[key] <= tip:
-                end = min(tip, cursors[key] + 499)
+                # Base's public RPC accepts at most 200 blocks per log request.
+                end = min(tip, cursors[key] + 199)
                 logs = chain.rpc("eth_getLogs", {"address": contract, "topics": topics[signature],
                                  "fromBlock": hex(cursors[key]), "toBlock": hex(end)})
                 hits = [item for item in logs if not item.get("removed", False)]
@@ -215,27 +219,6 @@ def capture_callbacks(m, path, removal_id, timeout):
             require(time.monotonic() < deadline, "Still waiting on " + ", ".join(waiting) +
                     ". Inspect Reactscan, then rerun the same command to resume.")
             time.sleep(4)
-
-
-def wait_reported(m, timeout):
-    """Reactscan's callback hashes may arrive after the destination transactions are mined."""
-    deadline = deadline_after(timeout)
-    expected = {}
-    for key in ("base", "unichain"):
-        route = m["vaults"][key]
-        request = route.get("requestTx") or m["reactionTx"]
-        expected.setdefault(request, set()).add((NETWORKS[key].chain_id, int(route["callbackTx"], 16)))
-    while True:
-        for request in list(expected):
-            confirmed = {(dst, tx) for _, sender, _, dst, tx, err in callback_records(request)
-                         if err == "0x" and sender == m["router"].lower()}
-            if expected[request] <= confirmed:
-                del expected[request]
-        if not expected:
-            return
-        require(time.monotonic() < deadline, "Destinations mined; waiting for Lasna to report both callback hashes. "
-                "Rerun the same command to resume.")
-        time.sleep(4)
 
 
 def run(args):
@@ -290,7 +273,6 @@ def run(args):
                 holds = int(call(key, route["vault"], "hasRole(bytes32,address)", role, m["operator"]), 16)
                 require(holds == int(key == "pilot"), f"Unexpected operator membership on {key} after callbacks")
             cap_attempt(key, 200, m, path, local / "signed.json", options, args.timeout)
-        wait_reported(m, args.timeout)
         verify(m)
 
 

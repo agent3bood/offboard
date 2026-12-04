@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from urllib import error, request
 from urllib.parse import urlsplit
 
@@ -69,11 +70,18 @@ class Network:
         body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
         query = request.Request(self.url, data=body, headers={"Content-Type": "application/json",
                                                              "User-Agent": "Offboard-demo/1"})
-        try:
-            with request.urlopen(query, timeout=20) as response:
-                reply = json.load(response)
-        except (error.URLError, TimeoutError, OSError, ValueError) as exc:
-            raise EvidenceError(f"{self.name}: {method} unavailable ({type(exc).__name__}); check {self.env}") from exc
+        for attempt in range(4):
+            try:
+                with request.urlopen(query, timeout=20) as response:
+                    reply = json.load(response)
+                break
+            except (error.URLError, TimeoutError, OSError, ValueError) as exc:
+                status = getattr(exc, "code", None)
+                transient = status is None or status in (408, 429, 500, 502, 503, 504)
+                if not transient or method == "eth_sendRawTransaction" or attempt == 3:
+                    raise EvidenceError(f"{self.name}: {method} unavailable ({status or type(exc).__name__}) "
+                                        f"on {self.env}") from exc
+                time.sleep(2 ** attempt)
         require("result" in reply, f"{self.name}: {method} returned an RPC error "
                 f"({reply.get('error', {}).get('code', 'unknown')}); check {self.env} and historical RPC access")
         return reply["result"]
@@ -105,6 +113,10 @@ NETWORKS = {
 DESTINATIONS = ("base", "unichain")
 VAULTS = (*DESTINATIONS, "pilot")
 SYSTEM = "0x8888888888888888888888888888888888888888"
+CALLBACK_PROXIES = {
+    "base": "0x476F44b11F5C942c58f4c8E3d0300E5710743585",
+    "unichain": "0x775c9B990ADe401060B78D0e98684eEf8d2466C1",
+}
 
 
 def event(receipt, emitter, signature, *topics, data=None, required=True):
@@ -145,6 +157,40 @@ def callback_records(reaction_hash):
     records, = json.loads(cast("abi-decode", "--json", "f()((uint256,address,uint256,uint256,uint256,bytes)[])", raw))
     return [[int(height), router.lower(), int(index), int(chain), int(tx_hash), err.lower()]
             for height, router, index, chain, tx_hash, err in records]
+
+
+def callback_envelope(chain_id, adapter, gas_limit, payload):
+    """Canonical calldata body shared by Omni's CallbackRequest event and deliverCallback call."""
+    config = cast("abi-encode", "f((uint256,address,uint64,bytes))",
+                  f"({chain_id},{adapter},{gas_limit},{payload})")
+    return cast("abi-encode", "f(uint8,bytes)", "0", config)
+
+
+def check_delivery(name, router, adapter, request_receipt, callback_hash, removal, operator, records):
+    net = NETWORKS[name]
+    tx_number = int(callback_hash, 16)
+    reported = [record for record in records if record[3] == net.chain_id or record[4] == tx_number]
+    if reported:
+        require(all(sender == router and dst == net.chain_id and tx == tx_number and err == "0x"
+                    for _, sender, _, dst, tx, err in reported),
+                f"{net.name}: validator record conflicts with the submitted callback")
+        return "Lasna validator record confirmed"
+
+    # Validators may never post getCallbacks records for an otherwise successful delivery.
+    # Match the *system* request with the actual official proxy call; Omni replaces only
+    # the reserved first argument of the application payload when forwarding it.
+    gas = NETWORKS["lasna"].read(router, "CALLBACK_GAS_LIMIT()", block="latest")
+    signature = "applyRemoval(address,bytes32,address)"
+    original = callback_envelope(net.chain_id, adapter, gas, calldata(signature, 0, removal, operator))
+    event(request_receipt, SYSTEM, "CallbackRequest(uint256,address,address,uint8,bytes)",
+          net.chain_id, router, adapter, data=original)
+    forwarded = callback_envelope(net.chain_id, adapter, gas, calldata(signature, router, removal, operator))
+    tx = net.rpc("eth_getTransactionByHash", callback_hash)
+    require(tx and tx.get("hash", "").lower() == callback_hash.lower() and tx.get("to")
+            and tx["to"].lower() == CALLBACK_PROXIES[name].lower() and int(tx["value"], 16) == 0
+            and tx["input"].lower() == keccak("deliverCallback(uint8,bytes)")[:10] + forwarded[2:],
+            f"{net.name}: destination proxy call does not match the Lasna callback request")
+    return "Lasna system request and destination proxy call matched; validator record unavailable"
 
 
 def position(receipt):
@@ -222,9 +268,8 @@ def verify(manifest):
                 records_by_request[request_hash] = callback_records(request_hash)
             marker = net.receipt(row["callbackTx"])
             require(int(marker["status"], 16) == 1, f"{net.name}: callback transaction reverted")
-            require(any(sender == router and dst == net.chain_id and tx_hash == int(row["callbackTx"], 16)
-                        and err == "0x" for _, sender, _, dst, tx_hash, err in records_by_request[request_hash]),
-                    f"{net.name}: Lasna has not confirmed this callback for the submitted request")
+            delivery = check_delivery(name, router, adapter, retry if retried else reaction, row["callbackTx"],
+                                      removal, operator, records_by_request[request_hash])
             event(marker, adapter, "RemovalApplied(bytes32,address)", removal, operator)
             event(marker, vault, "RoleRevoked(bytes32,address,address)", keccak("CAP_OPERATOR"), operator, adapter)
             require(net.read(vault, "hasRole(bytes32,address)", keccak("CAP_OPERATOR"), operator,
@@ -243,6 +288,7 @@ def verify(manifest):
             if retried:
                 print(f"  Retry     {lasna.link(request_hash)}")
             print(f"  Callback  {net.link(row['callbackTx'])}")
+            print(f"  Delivery  {delivery}")
         print(f"  After     {net.link(row['afterTx'])}")
     print("Verified one Safe revocation, two enforced removals and one exempt vault.")
 

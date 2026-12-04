@@ -10,6 +10,8 @@ Aave’s Guardian retired its temporary `POOL_ADMIN` role on Linea and Sonic. Ea
 
 ## Public testnet demo
 
+[Watch the narrated terminal demo (1 min 22 sec, MP4)](evidence/offboard-terminal-demo.mp4)
+
 On December 4, 2026, one 2-of-2 Safe revocation on Ethereum Sepolia removed the operator from both enrolled vaults. The same key then tried to raise all three deposit caps from 100 to 200. [Safe transaction](https://sepolia.etherscan.io/tx/0xa9124268e53a81ce151805c78d80cd1a86cd7dae00b7ddef9520e8f153b9c57b) · [Lasna reaction](https://lasna.reactscan.net/tx/0x194d5b8aff05e268e231071d929de7b3a7ed0aec8c204d8170fde3dae6191a1f)
 
 | Vault | Operator’s attempt | Final cap |

@@ -1,6 +1,6 @@
 # Testnet deployment and Safe calls
 
-One Ethereum Sepolia Safe controls the source registry. Its exempt pilot vault shares that chain. Two destination Safes control the Base Sepolia and Unichain Sepolia vaults. The recovery admin controls activation and retries on Lasna. Each local Safe must already be deployed and initialized.
+One Ethereum Sepolia Safe controls the source registry. Its exempt pilot vault shares that chain. Two destination Safes control the Base Sepolia and Unichain Sepolia vaults. The recovery admin controls activation and retries on Lasna.
 
 | Network | Chain ID | Reactive service used |
 |---|---:|---|
@@ -10,6 +10,33 @@ One Ethereum Sepolia Safe controls the source registry. Its exempt pilot vault s
 | Unichain Sepolia | 1301 | Callback proxy · `0x775c9B990ADe401060B78D0e98684eEf8d2466C1` |
 
 The deployment script checks the chain ID and local service code before deploying. Confirm the network addresses before a live run. [Reactive network directory](https://dev.reactive.network/origins-and-destinations#testnet-chains)
+
+## Terminal demo from a fresh deployment
+
+Install Foundry and Python 3.9 or later on macOS or Linux. Run `git submodule update --init --depth 1` from the checkout. Use three distinct encrypted Foundry keystores for the deployer, second Safe owner and cap operator. The deployer also pays transaction fees and can retry a callback. Both owners sign the actual Safe transaction. For this scripted demonstration both demo signers are available on the same machine.
+
+Set the following to the paths of your local keystores and password files. The layout below matches this project's dedicated demo setup. Keep these files in a private directory outside version control.
+
+```sh
+export DEPLOYER_KEYSTORE="$PWD/.env.offboard/deployer"
+export DEPLOYER_PASSWORD_FILE="$PWD/.env.offboard/deployer.password"
+export COOWNER_KEYSTORE="$PWD/.env.offboard/coowner"
+export COOWNER_PASSWORD_FILE="$PWD/.env.offboard/coowner.password"
+export OPERATOR_KEYSTORE="$PWD/.env.offboard/operator"
+export OPERATOR_PASSWORD_FILE="$PWD/.env.offboard/operator.password"
+python3 script/prepare_demo.py
+python3 script/prepare_demo.py --broadcast
+```
+
+The first command checks the public network IDs and deployer balances. Fund the deployer with test ETH on Ethereum Sepolia, Base Sepolia and Unichain Sepolia, and lREACT on Lasna. The broadcast command supplies 0.2 lREACT to the router, 0.001 test ETH to each adapter, and tops the operator up to 0.0005 test ETH on each vault chain. Gas is additional. Override the amounts with `--router-wei`, `--adapter-wei` and `--operator-wei`. Use `SOURCE_RPC`, `LASNA_RPC`, `BASE_RPC` and `UNI_RPC` to override public RPC defaults. [Lasna funding](https://dev.reactive.network/reactive-mainnet#get-testnet-react)
+
+The script initializes Safe v1.4.1 proxies, creates and enrolls the vaults, grants the operator role, sets three caps to 100, and signs one Safe revocation. Reactive then handles both callbacks. After observing the two application events, the script submits all three cap-to-200 attempts. Keep the state directory and repeat the same command to resume after a timeout. [Safe deployments](https://docs.safe.global/advanced/smart-account-supported-networks)
+
+The finished manifest contains public addresses and hashes. Record the submission video by running `python3 script/verify_demo.py broadcast/offboard-setup/run.json`. The verifier reads chain data and prints the receipts and final caps. For a published run, copy **only the verified public-testnet `run.json`** into the repository and link it from the README. RPC overrides used for later replays must support historical contract calls.
+
+### Using existing Safes
+
+The phases below support teams that already have initialized Safes and use their own signing workflow. After enrollment and the role grants, set `OPERATOR_ACCOUNT` or `OPERATOR_KEYSTORE` and the contract variables listed below. Run `python3 script/run_demo.py broadcast/team-run.json --broadcast` to set the three caps to 100. The command prints the Safe call's target and calldata. Once it executes, rerun with `--broadcast --source-tx <ethereum-sepolia-transaction-hash>` to capture the callbacks and perform the three final attempts.
 
 ## 1. Deploy in phases
 

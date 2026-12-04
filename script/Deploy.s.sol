@@ -11,7 +11,7 @@ interface ISafeThreshold {
     function getThreshold() external view returns (uint256);
 }
 
-/// @notice Each entry point creates one contract. Forge simulates unless --broadcast is supplied.
+/// @notice Testnet deployments and setup. Forge simulates unless --broadcast is supplied.
 contract Deploy is Script {
     uint256 internal constant SEPOLIA = 11155111;
     uint256 internal constant LASNA = 5318007;
@@ -66,6 +66,27 @@ contract Deploy is Script {
 
     function _checkChain(uint256 expected) internal view {
         require(block.chainid == expected, "wrong RPC chain");
+    }
+
+    function activateRouter(OffboardRouter router, uint256 firstBlock, address base, address uni) external {
+        _checkChain(LASNA);
+        if (router.active()) {
+            require(router.baseAdapter() == base && router.unichainAdapter() == uni, "router routes differ");
+            return;
+        }
+        vm.broadcast();
+        router.activate(firstBlock, base, uni);
+    }
+
+    function fundDemoOperator(uint256 chainId, address payable operator, uint256 targetBalance) external {
+        _checkChain(chainId);
+        require(chainId == SEPOLIA || chainId == BASE_SEPOLIA || chainId == UNICHAIN_SEPOLIA, "wrong operator chain");
+        require(operator != address(0) && operator.code.length == 0, "expected demo EOA");
+        if (operator.balance >= targetBalance) return;
+        uint256 topUp = targetBalance - operator.balance;
+        vm.broadcast();
+        (bool success,) = operator.call{value: topUp}("");
+        require(success, "operator top-up failed");
     }
 
     function _checkSafe(address account) internal view {

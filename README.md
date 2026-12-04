@@ -8,7 +8,21 @@ Choose once which vaults follow your team’s role removals. When a contractor l
 
 Aave’s Guardian retired its temporary `POOL_ADMIN` role on Linea and Sonic. Each chain’s Safe had to act separately. Celo kept the role because it had just undergone a network migration. [Aave’s decision](https://governance.aave.com/t/technical-maintenance-proposals/15274/75) · [Execution report](https://governance.aave.com/t/technical-maintenance-proposals/15274?page=4#post_76)
 
-## Run the demo
+## Run the terminal demo
+
+With funded testnet keystores, this command deploys the contracts, signs one revocation through a 2-of-2 Safe, waits for Reactive's callbacks and verifies the old operator's three attempts:
+
+```sh
+python3 script/prepare_demo.py --broadcast
+```
+
+It saves the addresses and transaction hashes to `broadcast/offboard-setup/run.json`. The read-only command below replays a completed run from its public receipts. It needs no wallet. [Keystore setup, funding and commands](docs/DEPLOYMENT.md#terminal-demo-from-a-fresh-deployment)
+
+```sh
+python3 script/verify_demo.py broadcast/offboard-setup/run.json
+```
+
+## Local rehearsal
 
 From a fresh checkout with Foundry installed, run:
 
@@ -29,6 +43,6 @@ The second scenario blocks delivery on Unichain. Base already rejects the old ke
 
 ## Public testnet proof
 
-The contracts and deployment scripts are ready for a testnet run. Public deployment addresses, the source, Lasna and destination transaction receipts, and a demo video under three minutes are still pending. [Deployment and evidence guide](docs/DEPLOYMENT.md) · [Engineering design](ENGINEERING.md) · [Buildathon rules](https://blog.reactive.network/reactive-omni-buildathon-thirty-days-to-find-out-what-one-second-buys/)
+The full terminal demo passed a four-node Anvil rehearsal with simulated Reactive delivery. Public testnet receipts and the submission video are pending. [Deployment and evidence guide](docs/DEPLOYMENT.md) · [Engineering design](ENGINEERING.md) · [Buildathon rules](https://blog.reactive.network/reactive-omni-buildathon-last-push-before-the-finish-line/)
 
 Offboard’s original code and documentation use the [MIT license](LICENSE). Dependencies retain their upstream licenses.

@@ -2,6 +2,8 @@
 
 **When a contractor leaves, your team approves one removal in its Ethereum Safe. Offboard revokes the key’s permission to change deposit limits on the vaults you enrolled on Base and Unichain.**
 
+[Watch the public testnet demo on YouTube (2 min 23 sec)](https://youtu.be/FPUQc3IOSdM)
+
 Each vault keeps its existing admin Safe. Its owners enable a module once for one vault and one role. After that, Reactive Network delivers removals automatically. In our public testnet demo, both enrolled vaults rejected the former operator’s next transaction. A pilot vault deliberately left out accepted the same key.
 
 ## How one removal reaches two existing vaults

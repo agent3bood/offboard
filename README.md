@@ -1,54 +1,60 @@
 # Offboard
 
-**You revoked a contractor’s access on Ethereum. Their key can still raise your vault’s deposit cap on Base.**
+**A contractor leaves. Your team signs one removal in its shared Ethereum wallet, called a Safe. Offboard removes the contractor’s permission from the vaults you enrolled on other chains.**
 
-*Reactive Omni Buildathon · Set It and Forget It*
+In our public testnet demo, the old key tried to raise the deposit limit on three vaults. Base and Unichain rejected it. The pilot vault, which the team deliberately left out, accepted it.
 
-Choose once which vaults follow your team’s role removals. When a contractor leaves, revoke their role through your usual Safe multisig and close the tab. Reactive enforces that decision on each enrolled vault.
+## How it works
 
-Aave’s Guardian retired its temporary `POOL_ADMIN` role on Linea and Sonic. Each chain’s Safe had to act separately. Celo kept the role because it had just undergone a network migration. [Aave’s decision](https://governance.aave.com/t/technical-maintenance-proposals/15274/75) · [Execution report](https://governance.aave.com/t/technical-maintenance-proposals/15274?page=4#post_76)
+During setup, each participating vault gives an adapter permission to remove the role that controls its deposit limit. After that, the team uses its usual Safe. Reactive Network watches for the removal and sends a callback to each enrolled chain. The team signs once and runs no monitoring service.
 
-## Public testnet demo
+```mermaid
+flowchart TD
+    signers["Team signers"] -->|Approve one removal| safe["Main Safe on Ethereum Sepolia"]
+    safe -->|Remove the operator role| registry["Role registry on Ethereum Sepolia"]
+    registry -->|RoleRevoked event| router["Offboard on Reactive Network (Lasna)"]
+    router -->|Callback| base["Base Sepolia adapter"]
+    router -->|Callback| uni["Unichain Sepolia adapter"]
+    base -->|Retire the key| bv["Base vault"]
+    uni -->|Retire the key| uv["Unichain vault"]
+```
 
-[Watch the narrated terminal demo (1 min 22 sec, MP4)](evidence/offboard-terminal-demo.mp4)
+Each vault enforces the removal when its own callback succeeds. If delivery fails on one chain, the key retains its permission there until the removal is applied. An authorized admin can retry that chain. [Delivery and recovery](ENGINEERING.md)
 
-On December 4, 2026, one 2-of-2 Safe revocation on Ethereum Sepolia removed the operator from both enrolled vaults. The same key then tried to raise all three deposit caps from 100 to 200. [Safe transaction](https://sepolia.etherscan.io/tx/0xa9124268e53a81ce151805c78d80cd1a86cd7dae00b7ddef9520e8f153b9c57b) · [Lasna reaction](https://lasna.reactscan.net/tx/0x194d5b8aff05e268e231071d929de7b3a7ed0aec8c204d8170fde3dae6191a1f)
+## What happened on testnet
 
-| Vault | Operator’s attempt | Final cap |
-|---|---|---:|
-| Base Sepolia | [Reverted](https://sepolia.basescan.org/tx/0x13d3d703c7875c371e50c7135be9992cd82d88bfb87bcfd800c0af5e89cf8338) | 100 |
-| Unichain Sepolia | [Reverted](https://sepolia.uniscan.xyz/tx/0xb4d2933c8aecb0b6ce4cc7291fa410c924c5c4acc35fd8a8f5e7cc6997131953) | 100 |
-| Ethereum Sepolia · exempt pilot | [Succeeded](https://sepolia.etherscan.io/tx/0xded6f3d1e945152b009d065d0894ff747ff5480876765d3ee4721425e81a5e9d) | 200 |
+On December 4, 2026, the same operator key set the deposit limit to **100** on all three vaults. Both Safe owners then approved its removal. After the callbacks, the operator tried to raise each limit to **200**. [Safe transaction](https://sepolia.etherscan.io/tx/0xa9124268e53a81ce151805c78d80cd1a86cd7dae00b7ddef9520e8f153b9c57b) · [Reactive transaction](https://lasna.reactscan.net/tx/0x194d5b8aff05e268e231071d929de7b3a7ed0aec8c204d8170fde3dae6191a1f)
 
-Replay all ten receipts and the historical vault state with Python and Foundry’s `cast`. This command is read-only and needs no wallet. [Addresses, callbacks and timing](docs/TESTNET.md) · [Public manifest](evidence/testnet-run.json)
+| Vault | Team’s choice | Old key’s attempt | Final limit |
+|---|---|---|---:|
+| Base Sepolia | Enrolled | [Rejected](https://sepolia.basescan.org/tx/0x13d3d703c7875c371e50c7135be9992cd82d88bfb87bcfd800c0af5e89cf8338) | 100 |
+| Unichain Sepolia | Enrolled | [Rejected](https://sepolia.uniscan.xyz/tx/0xb4d2933c8aecb0b6ce4cc7291fa410c924c5c4acc35fd8a8f5e7cc6997131953) | 100 |
+| Ethereum Sepolia pilot | Exempt | [Accepted](https://sepolia.etherscan.io/tx/0xded6f3d1e945152b009d065d0894ff747ff5480876765d3ee4721425e81a5e9d) | 200 |
+
+## A real case from Aave
+
+On April 7, 2025, Aave’s Guardian gave up its own temporary pool-admin role on Linea and Sonic. The Safe on each chain had to act separately. Aave kept the role on Celo because that network had recently migrated. Offboard gives teams the same choice of chains when they remove a contractor’s access. [Aave’s proposal](https://governance.aave.com/t/technical-maintenance-proposals/15274/75) · [Confirmation that both removals happened](https://governance.aave.com/t/technical-maintenance-proposals/15274?page=4#post_76)
+
+## Verify it yourself
+
+With Python 3 and Foundry’s `cast` installed, run this from the repository root to check all ten public receipts and read the final vault limits. It needs no wallet.
 
 ```sh
 python3 script/verify_demo.py evidence/testnet-run.json
 ```
 
-## Run a fresh terminal demo
+[Contract addresses and all ten receipts](docs/TESTNET.md) · [Terminal demo](evidence/offboard-terminal-demo.mp4) · [Run your own deployment](docs/DEPLOYMENT.md)
 
-With funded testnet keystores, this command deploys the contracts, signs the Safe revocation, waits for Reactive's callbacks and verifies the operator's three attempts.
+<details>
+<summary>Run the local demo tests</summary>
 
-```sh
-python3 script/prepare_demo.py --broadcast
-```
-
-It saves the new run to `broadcast/offboard-setup/run.json`. [Keystore setup, funding and commands](docs/DEPLOYMENT.md#terminal-demo-from-a-fresh-deployment)
-
-## Local rehearsal
-
-From a fresh checkout with Foundry installed, run:
+These Foundry tests cover successful delivery to both vaults and a separate run where Unichain needs a retry.
 
 ```sh
 git submodule update --init --depth 1
 forge test --match-contract OffboardDemoTest -vv
 ```
 
-Two signers execute one revocation through a Safe v1.4.1. The router receives the registry’s actual OpenZeppelin `RoleRevoked` event and requests two callbacks. The test runs the application contracts in Foundry and simulates Reactive transport between the chains. The same operator then tries to raise all three caps.
+</details>
 
-The second scenario blocks delivery on Unichain. Base already rejects the old key while Unichain still allows it to set the cap to 150. Clearing the simulated debt and retrying just Unichain retires the key there. No application server or keeper participates in either flow. Run `forge test` for the full suite.
-
-See the [engineering design](ENGINEERING.md) and the [buildathon submission requirements](https://blog.reactive.network/reactive-omni-buildathon-last-push-before-the-finish-line/).
-
-Offboard’s original code and documentation use the [MIT license](LICENSE). Dependencies retain their upstream licenses.
+Built for the Reactive Omni Buildathon’s *Set It and Forget It* track. Dependencies retain their upstream licenses. [MIT license](LICENSE)

@@ -11,7 +11,15 @@ One Ethereum Sepolia Safe controls the source registry. Its exempt pilot vault s
 
 The deployment script checks the chain ID and local service code before deploying. Confirm the network addresses before a live run. [Reactive network directory](https://dev.reactive.network/origins-and-destinations#testnet-chains)
 
-## Terminal demo from a fresh deployment
+## Replay the Safe-module demo
+
+From the checkout, use Python 3 and Foundry’s `cast` to replay the existing public run. This reads historical state and needs no keys.
+
+```sh
+python3 script/verify_demo.py evidence/safe-module-run.json
+```
+
+## Configure a new testnet run
 
 Install Foundry and Python 3.9 or later on macOS or Linux. Run `git submodule update --init --depth 1` from the checkout. Use three distinct encrypted Foundry keystores for the deployer, second Safe owner and cap operator. The deployer also pays transaction fees and can retry a callback. Both owners sign the actual Safe transaction. For this scripted demonstration both demo signers are available on the same machine.
 
@@ -24,6 +32,29 @@ export COOWNER_KEYSTORE="$PWD/.env.offboard/coowner"
 export COOWNER_PASSWORD_FILE="$PWD/.env.offboard/coowner.password"
 export OPERATOR_KEYSTORE="$PWD/.env.offboard/operator"
 export OPERATOR_PASSWORD_FILE="$PWD/.env.offboard/operator.password"
+```
+
+Use `SOURCE_RPC`, `LASNA_RPC`, `BASE_RPC` and `UNI_RPC` to override the public RPCs. Replays need historical contract calls. The submitting account needs gas on all four testnets.
+
+### Enable modules on existing demo Safes
+
+Use the manifest from **your own earlier vault deployment**, its two Safe-owner keystores and a fresh operator key. The published manifest identifies the project’s demo Safes. The script expects those owners and the same Safe address on the three vault chains. Each Safe must already administer the cap-setting role. [Original vault deployment](#create-the-vaults-with-the-direct-adapter) · [Module permissions and receipts](SAFE_MODULE.md)
+
+```sh
+python3 script/prepare_module_demo.py --original broadcast/offboard-setup/run.json
+python3 script/prepare_module_demo.py --original broadcast/offboard-setup/run.json --state-dir broadcast/my-module-demo --broadcast
+python3 script/verify_demo.py broadcast/my-module-demo/run.json
+```
+
+The first command checks the owners, threshold and role-admin permissions. The broadcast command deploys a fresh source registry and router, installs a module on each destination Safe and reuses the vaults. It funds the router with 0.2 testnet REACT and each module with 0.001 local test ETH. After activation, the script grants the fresh key access, runs the cap changes and captures the receipts. Use the same state directory and identities to resume.
+
+For an existing AccessControl-compatible target outside this scripted demo, the local owners approve `enableModule(module)` on their Safe after checking the module’s fixed proxy, router, Safe, vault and role. The normal revocation uses the local Safe’s existing role-admin authority. The demo’s deposit-cap calls and original-manifest requirement are specific to the test harness.
+
+### Create the vaults with the direct adapter
+
+The following commands reproduce the December 4 setup and create the earlier manifest used by the module script.
+
+```sh
 python3 script/prepare_demo.py
 python3 script/prepare_demo.py --broadcast
 ```
@@ -32,13 +63,13 @@ The first command checks the public network IDs and deployer balances. Fund the 
 
 The script initializes Safe v1.4.1 proxies, creates and enrolls the vaults, grants the operator role, sets three caps to 100, and signs one Safe revocation. Reactive then handles both callbacks. After observing the two application events, the script submits all three cap-to-200 attempts. Keep the state directory and repeat the same command to resume after a timeout. [Safe deployments](https://docs.safe.global/advanced/smart-account-supported-networks)
 
-The finished manifest contains public addresses and hashes. Record the submission video by running `python3 script/verify_demo.py broadcast/offboard-setup/run.json`. The verifier reads chain data and prints the receipts and final caps. For a published run, copy **only the verified public-testnet `run.json`** into the repository and link it from the README. RPC overrides used for later replays must support historical contract calls.
+The finished adapter manifest contains public addresses and transaction hashes. Replay it with `python3 script/verify_demo.py broadcast/offboard-setup/run.json`.
 
-### Using existing Safes
+### Use your own signing workflow for the direct adapter
 
 The phases below support teams that already have initialized Safes and use their own signing workflow. After enrollment and the role grants, set `OPERATOR_ACCOUNT` or `OPERATOR_KEYSTORE` and the contract variables listed below. Run `python3 script/run_demo.py broadcast/team-run.json --broadcast` to set the three caps to 100. The command prints the Safe call's target and calldata. Once it executes, rerun with `--broadcast --source-tx <ethereum-sepolia-transaction-hash>` to capture the callbacks and perform the three final attempts.
 
-## 1. Deploy in phases
+## 1. Deploy the direct adapter in phases
 
 Set the four RPC URLs (`SOURCE_RPC`, `LASNA_RPC`, `BASE_RPC`, `UNI_RPC`), the matching Safe addresses (`SOURCE_SAFE`, `BASE_SAFE`, `UNI_SAFE`), `DEPLOYER`, and `RECOVERY_ADMIN`. Select wei amounts for `ROUTER_WEI` in Lasna testnet REACT and `BASE_ADAPTER_WEI` / `UNI_ADAPTER_WEI` in their native testnet ETH. Fund the deployer on all four chains. The separate `OPERATOR` address needs testnet ETH on each vault chain for the demo.
 
@@ -122,8 +153,6 @@ cast call --rpc-url "$BASE_RPC" --block "$BASE_CALLBACK_BLOCK" "$BASE_VAULT" \
 cast call --rpc-url "$BASE_RPC" "$BASE_VAULT" 'depositCap()(uint256)'
 ```
 
-For the buildathon evidence, publish the open-source repo, deployed addresses, full-loop transaction links and a demo video under three minutes. Record what actually ran on public testnets separately from local test output. [Official submission requirements](https://blog.reactive.network/reactive-omni-buildathon-thirty-days-to-find-out-what-one-second-buys/)
-
 ## 4. Recover one destination
 
 If one callback has no posted result, continue tracing it. If a destination is debt-blocked, read `debt(address)` and `reserves(address)` on its **local callback proxy**, passing its adapter address. Fund that proxy’s payable `depositTo(address)` for the adapter with enough testnet ETH to clear debt and cover the next execution. For router debt, do the same on Lasna’s system contract with testnet REACT. [Fee and reserve accounting](https://dev.reactive.network/economy)
@@ -134,4 +163,4 @@ Once the cause is resolved, get the removal ID from the router’s event. Genera
 cast calldata 'retry(bytes32,uint256)' "$REMOVAL_ID" 1301
 ```
 
-Trace the retry’s new Lasna transaction to its destination receipt. If the source event never produced a stored removal, use the affected vault’s local Safe to call `retireOperator(address)` directly and record that separate receipt.
+Trace the retry’s new Lasna transaction to its destination receipt. For the Safe-module path, use the module address to check callback fees and confirm the module is enabled and its Safe still administers the role. If the source event never produced a stored removal, use the affected vault’s local Safe to call `revokeRole(role, operator)` and record that separate receipt. For a direct-adapter vault that requires permanent retirement, its admin Safe can use `retireOperator(operator)`.

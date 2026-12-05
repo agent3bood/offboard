@@ -1,60 +1,64 @@
-# How Offboard revokes an operator across chains
+# How Offboard removes one role across chains
 
-*Engineering notes for the [Offboard contract demo](README.md). The local tests exercise the contracts through a real Safe and simulate cross-chain delivery.*
+The team manages its operator list from a Safe on Ethereum. A vault on another chain has its own permissions. Offboard connects the two with a Reactive subscription and a module that the destination Safe’s owners enable. In the December 5 testnet run, both remote Safes revoked the cap-setting role on vaults deployed the day before. [Public receipts and addresses](docs/SAFE_MODULE.md)
 
-A Safe removes an operator on Ethereum Sepolia. Base Sepolia applies the removal, but the callback on Unichain Sepolia fails. **At that moment, the old key can still raise the Unichain vault’s deposit cap.** Each adapter records its own outcome. Recovery takes one retry on Unichain and zero additional transactions on Base.
-
-## One decision, two independent transactions
+## One event, two independent executions
 
 ```mermaid
-flowchart TD
-    S["Team Safe · Ethereum Sepolia"] -->|"revokeRole(CAP_OPERATOR, wallet)"| O["Source role registry"]
-    O -->|"RoleRevoked event"| R["Offboard router · Reactive Lasna"]
-    R -->|"Callback via Base proxy"| B["Base Sepolia adapter"]
-    R -->|"Callback via Unichain proxy"| U["Unichain Sepolia adapter"]
-    B -->|"retireOperator(wallet)"| BV["Base vault"]
-    U -->|"retireOperator(wallet)"| UV["Unichain vault"]
+sequenceDiagram
+    participant Team as Team signers
+    participant Main as Ethereum Safe
+    participant Reg as Source registry
+    participant R as Offboard on Lasna
+    participant P as Local callback proxy
+    participant M as Offboard Safe module
+    participant S as Local admin Safe
+    participant V as Existing vault
+    Team->>Main: Approve one removal
+    Main->>Reg: revokeRole(CAP_OPERATOR, operator)
+    Reg-->>R: RoleRevoked event
+    Note over R,V: Base and Unichain each execute this path independently
+    R-->>P: Request callback for this chain
+    P->>M: applyRemoval(router, id, operator)
+    M->>S: execTransactionFromModule
+    S->>V: revokeRole(CAP_OPERATOR, operator)
+    M->>V: Check that the role is absent
+    M-->>M: Emit RemovalApplied
 ```
 
-The third vault is the control. It keeps its own operator list on Ethereum Sepolia, has no enrolled adapter, and should continue accepting the same wallet. All four networks in the diagram are supported testnets. [Reactive network list](https://dev.reactive.network/origins-and-destinations#testnet-chains)
+The Ethereum pilot has its own operator list and no route in the router. Its successful cap change tests what happens to a vault outside the policy.
 
-### 1. Enroll the vaults
+### What the owners authorize during setup
 
-The source is a Safe-administered OpenZeppelin `AccessControl` registry. Each vault checks its own `CAP_OPERATOR` role on `setDepositCap`. The local Safe grants that role. Either the local Safe or its designated adapter may call `retireOperator(wallet)`. The adapter fixes the vault address at deployment. The vault fixes the role that function can remove. This narrow entry point is the required vault integration. Giving the adapter a standard OpenZeppelin role-admin permission would also let it grant access. [OpenZeppelin role administration](https://docs.openzeppelin.com/contracts/5.x/access-control)
+The local Safe must already administer the role on an OpenZeppelin AccessControl-compatible vault. Owners enable an Offboard module in that Safe. Its constructor fixes the local callback proxy, authorized router, Safe, vault and role. The module can make a zero-value `CALL` through the Safe to revoke that single role from the operator named in the callback. The callback cannot choose a target contract, function, role or value. [Module contract](src/OffboardSafeModule.sol) · [Safe modules](https://docs.safe.global/advanced/smart-account-modules)
 
-Deploy the Lasna router first so each adapter can pin its address. Configure the two destinations, fund the router with testnet REACT and each adapter with local testnet ETH, then lock the routes and activate the subscription. Record the first eligible source block. Grant the demo operator access after activation. For a vault with existing members, reconcile its operator list against a finalized source snapshot taken after activation, with event processing already running. [Deployment order](https://dev.reactive.network/callback-contracts) · [Reactive fees and reserves](https://dev.reactive.network/economy)
+Deploy the router, deploy and enable a module on each destination, then activate its two routes and subscription on Lasna. Activation locks the destination addresses and first eligible Ethereum block. Fund the router with testnet REACT and the modules with local testnet ETH for delivery. In this demo, role grants follow activation. For an existing operator list, reconcile permissions against a finalized source snapshot after activation so earlier removals are accounted for. [Deployment guide](docs/DEPLOYMENT.md)
 
-### 2. Turn the source event into a removal
+### What the router accepts
 
-The Safe calls `revokeRole` on the source registry. Only the Reactive system contract can invoke the router’s `react()`. The router checks the source chain, registry address, activation block, event signature and role. In OpenZeppelin’s `RoleRevoked(role, account, sender)`, **sender** must match the configured Safe and **account** is the wallet to retire. An operator who voluntarily gives up a local role therefore cannot trigger a team-wide decision. [OpenZeppelin event reference](https://docs.openzeppelin.com/contracts/5.x/api/access) · [Reactive event subscriptions](https://dev.reactive.network/reactive-contracts#subscriptions)
+Only the Reactive system can deliver a source log to `react()`. The router checks the source chain, registry, block boundary, event shape, role and sender. The registry’s `RoleRevoked(role, account, sender)` must name the configured Safe as sender. A contractor renouncing their own role does not trigger the policy. [Router contract](src/OffboardRouter.sol)
 
-The router stores the wallet and a removal ID derived from the source chain ID, registry address, transaction hash and log index. For each fixed destination it requests a callback carrying that ID and wallet. The first callback argument is reserved for the router address that Reactive inserts. Each adapter checks **both** its chain’s callback proxy and the inserted router address before touching the vault. [Callback request format](https://dev.reactive.network/reactive-contracts#requesting-callbacks) · [Callback authentication](https://dev.reactive.network/callback-contracts#authorizing-callbacks)
+The router identifies the removal by hashing the source chain ID, registry, transaction hash and log index. It records the operator and independently requests callbacks on the two enrolled chains. Each module checks the official local callback proxy and the router address inserted by that proxy. [Reactive callback authorization](https://dev.reactive.network/callback-contracts#authorizing-callbacks)
 
-### 3. Enforce once and prove it
+### What a destination receipt proves
 
-The vault marks that wallet retired for `CAP_OPERATOR` and removes its role in the same transaction. All grant paths for that role check the retirement flag. The adapter records the removal ID and emits `RemovalApplied(id, wallet)` only after the vault succeeds. A revert rolls back the adapter record too. Repeated source logs reuse the same ID, and repeated callbacks for an applied ID leave the vault as it is.
+In the public run each callback produced three records in one transaction. The vault emitted `RoleRevoked` naming its admin Safe as sender, the Safe emitted `ExecutionFromModuleSuccess` naming the enabled module, and the module emitted `RemovalApplied` with the source removal ID. The verifier also reads role membership at the callback block. A successful outer proxy transaction alone is insufficient. [Replay verifier](script/verify_demo.py) · [Archived receipts](evidence/safe-module-receipts.json)
 
-**Key rotation uses a fresh address.** A delayed removal for the old key can only affect that key. The testnet vaults treat retirement as permanent for that address and role. If a source-chain reorganization later drops the original event, the Safe must review the removal and can grant a replacement key locally. Supporting same-address rehiring would require versioned grants.
+A failed Safe call or a failed role check reverts the module’s processing record, so the removal can be retried. A successfully applied ID is ignored on redelivery. An admin can explicitly grant the role again under the vault’s normal rules. An already-applied duplicate leaves that new grant intact. A first delivery that arrives late still applies to the named address, so check outstanding callbacks before reusing a key. [Module tests](test/OffboardSafeModule.t.sol)
 
-## How to read the outcome on each destination
+## Delivery and recovery
 
-Once the Safe executes the source transaction, delivery depends on Reactive and the funded destination contracts. The application needs no hosted worker, database or signing key. The deployment guide shows how to read the following evidence through RPC and Reactscan.
+| What the team sees | What to do |
+|---|---|
+| Lasna recorded the removal but a destination has no matching result | Trace the destination. Until that vault enforces the removal, its existing permission can still be used. |
+| Lasna emitted `RequestFailed`, or the callback reverted | Fix the cause, such as fee debt, a disabled module or missing Safe admin authority. The recovery admin calls `retry(id, destinationChainId)` for the affected chain. The router reuses the stored operator and fixed route. |
+| The module emitted `RemovalApplied` and the role is absent at that block | This chain applied the removal. Record the local receipt and check the other chain separately. |
+| There is no stored removal on Lasna | The router requires a recorded ID to retry. The destination Safe can directly call the vault’s `revokeRole` and record the local receipt. |
 
-| Evidence for one destination | Status | Recovery |
-|---|---|---|
-| Lasna requested a callback and no destination result is available | **Pending** | Trace the request. A missing result alone does not establish failure. |
-| The router emitted `RequestFailed` on Lasna | **Request failed** | Inspect the recorded reason, resolve it and retry that destination. The router still tries the other route. |
-| The proxy reports debt or the destination call reverts | **Blocked** | Clear the debt or resolve the call failure. The configured Lasna recovery admin can reissue the stored removal ID to that destination only. The retry uses the original wallet, vault and role. |
-| The adapter emitted the matching `RemovalApplied` event and `hasRole(CAP_OPERATOR, wallet)` is false at that block | **Applied** | Link the receipt and block. An already-applied destination can absorb a late duplicate. |
+The application needs no team-operated worker, database or signing key for delivery. Operators can trace it through RPCs. When the validator index supplies no callback record, the verifier matches the Lasna system request to the official destination proxy’s transaction input and checks the destination events and state. [Reactive callback lifecycle](https://dev.reactive.network/reactscan#callback-lifecycle)
 
-Reactive exposes destination hashes and errors through `getCallbacks` on the Lasna transaction. A proxy transaction can be included even when the vault call fails. If the router missed the source event entirely, there is no stored removal to retry. The same situation arises if the operator already renounced the source role. A later Safe revocation of an absent member emits no event. In either case the team can use its existing destination admin authority to retire the wallet directly and record that separate receipt. [Tracing callback outcomes](https://dev.reactive.network/reactscan#callback-lifecycle) · [OpenZeppelin role revocation](https://docs.openzeppelin.com/contracts/5.x/api/access#AccessControl-revokeRole-bytes32-address-)
+## What the two demos cover
 
-## Acceptance test
+The December 5 **Safe-module run** reused existing demo vaults and their admin Safes. One source removal caused both destination Safes to act. The same key then failed to raise the cap on Base and Unichain and succeeded on the exempt pilot. A local Foundry test also uses a stock AccessControl target with no Offboard-specific methods. [Safe-module evidence](docs/SAFE_MODULE.md) · [Foundry test](test/OffboardSafeModule.t.sol)
 
-1. Have the same operator set a deposit cap of 100 on all three vaults. Save the three successful receipts.
-2. Remove the operator through the source Safe. Capture the source log, Lasna reaction and each destination callback.
-3. From the same wallet, submit `setDepositCap(200)` to all three. Base and Unichain must reject it for the missing role and keep the cap at 100. The exempt vault must accept it and report 200.
-4. With a fresh operator, repeat while one adapter has outstanding fee debt. Verify the other vault enforces removal, clear the debt, retry only the blocked destination, and verify that vault now rejects the operator.
-5. In contract tests, grant a replacement key and redeliver the old key’s removal twice. The replacement must still be able to change the cap. Also verify that a direct call to the adapter, a callback from a different router, and a revocation from a different source registry each leave the role intact.
-
-Publish the contract addresses, transaction hashes, destination state reads and observed time to enforcement **for each enrolled vault**. Those records let a judge verify both the removal and the deliberate exception.
+The December 4 **direct-adapter run** exercised the demo vault’s custom `retireOperator` function, which permanently bars that key from the cap role. Its debt-and-retry scenario runs in local tests. The December 5 module calls standard `revokeRole` and follows the vault’s normal regrant rules. [Earlier testnet run](docs/TESTNET.md#december-4-direct-adapter) · [Local recovery test](test/OffboardDemo.t.sol)

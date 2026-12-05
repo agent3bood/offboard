@@ -92,10 +92,16 @@ def check_deployment(m, role):
     for key in VAULTS:
         route = m["vaults"][key]
         adapter = route.get("adapter") if key != "pilot" else ZERO
-        require(call(key, route["vault"], "adapter()").lower() == word(adapter).lower(),
-                f"{key} vault adapter differs from deployment")
-        require(int(call(key, route["vault"], "enrollable()"), 16) == int(key != "pilot"),
-                f"{key} vault has the wrong enrollment policy")
+        if m.get("deliveryMode") == "safe-module" and key != "pilot":
+            require(call(key, adapter, "safe()").lower() == word(route["safe"]).lower()
+                    and call(key, adapter, "role()").lower() == role.lower()
+                    and int(call(key, route["safe"], "isModuleEnabled(address)", adapter), 16) == 1,
+                    f"{key}: module is not enrolled by the expected Safe for this role")
+        else:
+            require(call(key, route["vault"], "adapter()").lower() == word(adapter).lower(),
+                    f"{key} vault adapter differs from deployment")
+            require(int(call(key, route["vault"], "enrollable()"), 16) == int(key != "pilot"),
+                    f"{key} vault has the wrong enrollment policy")
         if key != "pilot":
             require(call("lasna", router, key + "Adapter()").lower() == word(adapter).lower(),
                     f"Lasna router has a different {key} route")

@@ -1,0 +1,45 @@
+{
+  "deliveryMode": "safe-module",
+  "sourceSafe": "0xDBbC898d8B2d9463C5bB309612bBc88c3CB6378B",
+  "registry": "0x63c87a97667467d37aF662064B638bFBD73Ee757",
+  "router": "0x65bb8dBA86b5920b91e71f17389DC46DF4b2E8Bc",
+  "operator": "0xb7cdb7afa9026898fde1106396fb87bc103538ec",
+  "vaults": {
+    "base": {
+      "vault": "0xfa426d832F5AE5302C54c042240124E12b5A479e",
+      "adapter": "0x53545326436b0e4E57403d93Fe2e3aFA0A48eE31",
+      "safe": "0xDBbC898d8B2d9463C5bB309612bBc88c3CB6378B",
+      "previousUseTx": "0xd7af89fe9ff50db57c5db15cb9e64470c5985763c28316babe2b4fbf601de823",
+      "vaultCodeHash": "0xcb503c16f5f34dc2a17722e6d0ba51631d1542e7ba22732f1ce3c285216a02ac",
+      "moduleDeployTx": "0x24f32218c36485757303e7bf350297d640e6897377d7113a4a9252d1180a087c",
+      "enableTx": "0xf51b04ba2090bd6d5a68533cecbb12eeb539df713f31065b31c65a8b7df6ba87",
+      "beforeTx": "0x32e6f520b8d0f21325b9542a7814f43407b6be3c311c435693e0c75cf7b74717",
+      "callbackTx": "0xe7d081be3ae26d00b4f78ded1b9ee52cbc21133290541c9cb40d94d59ba30aab",
+      "afterTx": "0xe4796f1af4dd886dc23f96d40dc5ff1c30da27df0efcd0bca4c99abe0ff26358"
+    },
+    "unichain": {
+      "vault": "0xfa426d832F5AE5302C54c042240124E12b5A479e",
+      "adapter": "0x53545326436b0e4E57403d93Fe2e3aFA0A48eE31",
+      "safe": "0xDBbC898d8B2d9463C5bB309612bBc88c3CB6378B",
+      "previousUseTx": "0xc052d1ec5681597b6d8dec00ad3710caea1f9ce6425770607006d95f2cfb2233",
+      "vaultCodeHash": "0xcb503c16f5f34dc2a17722e6d0ba51631d1542e7ba22732f1ce3c285216a02ac",
+      "moduleDeployTx": "0x787d66fca3166f3c2506e7158777bf1839675fee29b23068df0081baf85f20e3",
+      "enableTx": "0x5c146e3e0900639742ab62f6399ebeda7a857dec747868a97484988ba15c4f33",
+      "beforeTx": "0xc28232d7c52ce6306744c6c00317e13e5104a9fe590fb818483fbc2afde3c054",
+      "callbackTx": "0x68eccd0b9cd8ae7c6727e35f3e18a9e0f7200f9bac2b51ce682d34046b496b86",
+      "afterTx": "0xb89bc9c93448ad279ae45d9ea788a946293ae2cc3752da9e32aa564f7251507b"
+    },
+    "pilot": {
+      "vault": "0x53545326436b0e4E57403d93Fe2e3aFA0A48eE31",
+      "beforeTx": "0x979256033c45cc293df47d45660eaa77c104f983d7ecc4621580e8d42009748c",
+      "afterTx": "0x2f536c82b1ebf53225ac427337595b4f525bf9b68c968fe72e51044c740828dd"
+    }
+  },
+  "startBlocks": {
+    "lasna": 10024047,
+    "base": 67820078,
+    "unichain": 69633455
+  },
+  "sourceTx": "0x50ab90c1606c80f5e71b74c7fc14c1ffbee2089c23b7975fba921f8dee505977",
+  "reactionTx": "0x8e7986b5a6fb3f67b5a5f2da115669d6b4b97937c2b53671ebf180aef2ab45e6"
+}

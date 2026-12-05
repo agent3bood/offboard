@@ -4,9 +4,11 @@
 
 In our public testnet demo, the old key tried to raise the deposit limit on three vaults. Base and Unichain rejected it. The pilot vault, which the team deliberately left out, accepted it.
 
+**Already using a Safe to administer a vault?** Its owners can enable the Offboard Safe module. The module calls the vault's existing OpenZeppelin `revokeRole` function through the Safe. Each installation is restricted to one vault and one role. [Safe module demo and receipts](docs/SAFE_MODULE.md)
+
 ## How it works
 
-During setup, each participating vault gives an adapter permission to remove the role that controls its deposit limit. After that, the team uses its usual Safe. Reactive Network watches for the removal and sends a callback to each enrolled chain. The team signs once and runs no monitoring service.
+During setup, owners either enable the module in the vault's admin Safe or bind a dedicated adapter in a vault that supports permanent key retirement. After that, the team uses its usual Safe. Reactive Network watches for the removal and sends a callback to each enrolled chain. The team signs once and runs no monitoring service. The diagram shows the original adapter deployment.
 
 ```mermaid
 flowchart TD

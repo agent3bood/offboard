@@ -7,6 +7,8 @@ import {SafeProxyFactory} from "@safe/proxies/SafeProxyFactory.sol";
 import {IAccessControl} from "@openzeppelin/contracts/access/IAccessControl.sol";
 import {DemoVault} from "../src/DemoVault.sol";
 import {CAP_OPERATOR_ROLE} from "../src/RoleRegistry.sol";
+import {OffboardSafeModule} from "../src/OffboardSafeModule.sol";
+import {ModuleManager} from "@safe/base/ModuleManager.sol";
 
 /// @notice Terminal alternative to the Safe transaction builder for two dedicated demo signers.
 contract DemoSafe is Script {
@@ -48,6 +50,17 @@ contract DemoSafe is Script {
         require(operator != address(0), "missing operator");
         if (target.hasRole(CAP_OPERATOR_ROLE, operator)) return;
         _execute(safe, address(target), abi.encodeCall(IAccessControl.grantRole, (CAP_OPERATOR_ROLE, operator)));
+    }
+
+    function enableOffboardModule(Safe safe, OffboardSafeModule instance, address vault, address router)
+        external
+        onVaultTestnet
+    {
+        require(block.chainid == 84532 || block.chainid == 1301, "unsupported module chain");
+        require(address(instance.safe()) == address(safe) && address(instance.vault()) == vault, "wrong module binding");
+        require(instance._CALLBACK_SENDER() == router && instance.role() == CAP_OPERATOR_ROLE, "wrong module policy");
+        if (safe.isModuleEnabled(address(instance))) return;
+        _execute(safe, address(safe), abi.encodeCall(ModuleManager.enableModule, (address(instance))));
     }
 
     function revokeOperator(Safe safe, IAccessControl registry, address operator) external {

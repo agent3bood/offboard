@@ -211,7 +211,42 @@ def cap_attempt(net, tx_hash, vault, operator, cap, success):
     return receipt
 
 
+def check_module(name, row, router, removal, before, callback, after):
+    net = NETWORKS[name]
+    safe = fixed_hex(row["safe"], 20, "destination Safe")
+    module = fixed_hex(row["adapter"], 20, "Safe module")
+    vault = row["vault"].lower()
+    old = net.receipt(row["previousUseTx"])
+    deploy = net.receipt(row["moduleDeployTx"])
+    enable = net.receipt(row["enableTx"])
+    require(all(int(tx["status"], 16) == 1 for tx in (old, deploy, enable))
+            and position(old) < position(deploy) < position(enable) < position(before)
+            and (old["to"] or "").lower() == vault and (deploy["contractAddress"] or "").lower() == module
+            and (enable["to"] or "").lower() == safe, f"{net.name}: invalid module setup history")
+    event(enable, safe, "EnabledModule(address)", module, data="0x")
+    event(callback, safe, "ExecutionFromModuleSuccess(address)", module, data="0x")
+    block = callback["blockNumber"]
+    role = keccak("CAP_OPERATOR")
+    admin_role = net.read(vault, "getRoleAdmin(bytes32)", role, block=enable["blockNumber"])
+    require(net.read(safe, "isModuleEnabled(address)", module, block=block) == 1
+            and net.read(safe, "getThreshold()", block=enable["blockNumber"]) == 2
+            and net.read(vault, "hasRole(bytes32,address)", admin_role, safe, block=enable["blockNumber"]) == 1
+            and net.read(module, "processed(bytes32)", removal, block=block) == 1,
+            f"{net.name}: module enrollment, permissions or processing mismatch")
+    for getter, value in (("safe()", safe), ("vault()", vault), ("role()", role),
+                          ("_CALLBACK_SENDER()", router), ("_SERVICE_PROVIDER()", CALLBACK_PROXIES[name])):
+        require(net.read(module, getter, block=block) == int(value, 16), f"{net.name}: wrong module {getter}")
+    for height in (old["blockNumber"], enable["blockNumber"], block, after["blockNumber"]):
+        code = net.rpc("eth_getCode", vault, height)
+        require(code != "0x" and keccak(code) == fixed_hex(row["vaultCodeHash"], 32, "vault code hash"),
+                f"{net.name}: vault runtime code changed")
+    print(f"{net.name}: existing vault code verified; Safe executed its enabled module\n"
+          f"  Enroll    {net.link(row['enableTx'])}")
+    return safe
+
+
 def verify(manifest):
+    require(manifest.get("deliveryMode", "adapter") in ("adapter", "safe-module"), "Unknown delivery mode")
     operator = fixed_hex(manifest["operator"], 20, "operator")
     fixed_hex(manifest["sourceSafe"], 20, "source Safe")
     fixed_hex(manifest["registry"], 20, "registry")
@@ -234,6 +269,9 @@ def verify(manifest):
     origin = NETWORKS["pilot"]
     source = origin.receipt(manifest["sourceTx"])
     removal = check_source(manifest, source)
+    if manifest.get("deliveryMode") == "safe-module":
+        require(origin.read(manifest["sourceSafe"], "getThreshold()", block=source["blockNumber"]) == 2,
+                "Source Safe threshold mismatch")
     print(f"Safe revoked CAP_OPERATOR for {operator}\n  {origin.link(source['transactionHash'])}")
 
     lasna = NETWORKS["lasna"]
@@ -271,7 +309,10 @@ def verify(manifest):
             delivery = check_delivery(name, router, adapter, retry if retried else reaction, row["callbackTx"],
                                       removal, operator, records_by_request[request_hash])
             event(marker, adapter, "RemovalApplied(bytes32,address)", removal, operator)
-            event(marker, vault, "RoleRevoked(bytes32,address,address)", keccak("CAP_OPERATOR"), operator, adapter)
+            sender = adapter
+            if manifest.get("deliveryMode") == "safe-module":
+                sender = check_module(name, row, router, removal, before, marker, after)
+            event(marker, vault, "RoleRevoked(bytes32,address,address)", keccak("CAP_OPERATOR"), operator, sender)
             require(net.read(vault, "hasRole(bytes32,address)", keccak("CAP_OPERATOR"), operator,
                              block=marker["blockNumber"]) == 0, f"{net.name}: membership still active at callback")
         else:

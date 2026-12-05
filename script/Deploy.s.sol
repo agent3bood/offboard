@@ -6,6 +6,10 @@ import {RoleRegistry} from "../src/RoleRegistry.sol";
 import {DemoVault} from "../src/DemoVault.sol";
 import {OffboardRouter} from "../src/OffboardRouter.sol";
 import {OffboardAdapter} from "../src/OffboardAdapter.sol";
+import {OffboardSafeModule} from "../src/OffboardSafeModule.sol";
+import {ModuleManager} from "@safe/base/ModuleManager.sol";
+import {IAccessControl} from "@openzeppelin/contracts/access/IAccessControl.sol";
+import {IPayable} from "@reactive/src/interfaces/IPayable.sol";
 
 interface ISafeThreshold {
     function getThreshold() external view returns (uint256);
@@ -66,6 +70,23 @@ contract Deploy is Script {
 
     function _checkChain(uint256 expected) internal view {
         require(block.chainid == expected, "wrong RPC chain");
+    }
+
+    function deployModule(
+        uint256 chainId,
+        ModuleManager safe,
+        IAccessControl vault,
+        bytes32 role,
+        address router,
+        uint256 funding
+    ) external returns (OffboardSafeModule instance) {
+        _checkChain(chainId);
+        require(chainId == BASE_SEPOLIA || chainId == UNICHAIN_SEPOLIA, "unsupported destination");
+        _checkSafe(address(safe));
+        require(vault.hasRole(vault.getRoleAdmin(role), address(safe)), "Safe cannot revoke this role");
+        IPayable proxy = IPayable(payable(chainId == BASE_SEPOLIA ? BASE_PROXY : UNICHAIN_PROXY));
+        vm.broadcast();
+        instance = new OffboardSafeModule{value: funding}(proxy, router, safe, vault, role);
     }
 
     function activateRouter(OffboardRouter router, uint256 firstBlock, address base, address uni) external {

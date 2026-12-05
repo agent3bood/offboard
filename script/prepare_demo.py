@@ -77,10 +77,10 @@ class Setup:
             print(f"{chain.name}  {name}", flush=True)
             cmd = ["forge", "script", caller, "--sig", signature, *map(str, args), "--rpc-url", chain.url,
                    "--sender", self.deployer, "--json", "--slow", "--broadcast", *self.keys[0]]
-            if net in ("base", "unichain") and net in self.confirmed_blocks:
+            if net in ("base", "unichain"):
                 # Public rollup RPC replicas can disagree at the tip. Fork an indexed height
                 # that also contains the preceding deployment or Safe nonce change.
-                floor = self.confirmed_blocks[net]
+                floor = self.confirmed_blocks.get(net, 0)
                 height = int(chain.rpc("eth_blockNumber"), 16)
                 if height - 5 < floor:
                     time.sleep(5)
